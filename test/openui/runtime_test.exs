@@ -128,6 +128,78 @@ defmodule OpenUI.RuntimeTest do
     assert OpenUI.Runtime.field_error(runtime, key_of(runtime, "email")) == nil
   end
 
+  describe "a button the host lets skip validation" do
+    @signup ~S"""
+    root = Stack([Form("signup", [email, send, cancel]), outside])
+    email = Input("email", "E-mail", null, {required: true})
+    send = Button("Send", @ToAssistant("Send"), "primary")
+    cancel = Button("Cancel", @ToAssistant("Never mind"), "secondary")
+    outside = Button("Help", @ToAssistant("Help"))
+    """
+
+    @skip_secondary [skip_validation: %{"Button" => [prop: "variant", values: ["secondary"]]}]
+
+    test "sends its form without checking the fields, as an event that did not submit it" do
+      runtime = start(@signup, @skip_secondary)
+      {runtime, []} = OpenUI.Runtime.input(runtime, key_of(runtime, "email"), "half")
+
+      assert {runtime, [{:emit, %OpenUI.Event{form_name: "signup", submitted: false} = event}]} =
+               OpenUI.Runtime.trigger(runtime, key_of(runtime, "cancel"), "action")
+
+      assert event.human_friendly_message == "Never mind"
+
+      assert event.form_state == %{
+               "signup" => %{"email" => %{"value" => "half", "componentType" => "input"}}
+             }
+
+      assert OpenUI.Runtime.field_error(runtime, key_of(runtime, "email")) == nil
+    end
+
+    test "leaves the other buttons of the form checking every field, and they submit it" do
+      runtime = start(@signup, @skip_secondary)
+
+      assert {runtime, []} = OpenUI.Runtime.trigger(runtime, key_of(runtime, "send"), "action")
+      assert OpenUI.Runtime.field_error(runtime, key_of(runtime, "email")) == "required"
+
+      {runtime, []} = OpenUI.Runtime.input(runtime, key_of(runtime, "email"), "a@b.co")
+
+      assert {_runtime, [{:emit, %OpenUI.Event{form_name: "signup", submitted: true}}]} =
+               OpenUI.Runtime.trigger(runtime, key_of(runtime, "send"), "action")
+    end
+
+    test "checks the fields for every sending button when the host names none" do
+      runtime = start(@signup)
+
+      assert {runtime, []} = OpenUI.Runtime.trigger(runtime, key_of(runtime, "cancel"), "action")
+      assert OpenUI.Runtime.field_error(runtime, key_of(runtime, "email")) == "required"
+    end
+
+    test "submits nothing from outside a form" do
+      runtime = start(@signup, @skip_secondary)
+
+      assert {_runtime, [{:emit, %OpenUI.Event{form_name: nil, submitted: false}}]} =
+               OpenUI.Runtime.trigger(runtime, key_of(runtime, "outside"), "action")
+    end
+
+    test "keeps a submit a submit for the steps after a mutation" do
+      runtime =
+        start(~S"""
+        root = Stack([Form("invite", [email, save])])
+        email = Input("email", "E-mail", null, {required: true})
+        save = Button("Save", Action([@Run(m), @ToAssistant("Saved")]), "primary")
+        m = Mutation("create", {})
+        """)
+
+      {runtime, []} = OpenUI.Runtime.input(runtime, key_of(runtime, "email"), "a@b.co")
+
+      {runtime, [{:run_mutation, run_ref, "create", %{}}]} =
+        OpenUI.Runtime.trigger(runtime, key_of(runtime, "save"), "action")
+
+      assert {_runtime, [{:emit, %OpenUI.Event{form_name: "invite", submitted: true}}]} =
+               OpenUI.Runtime.mutation_result(runtime, run_ref, {:ok, %{}})
+    end
+  end
+
   test "records nothing for a change on a component the host did not declare as a field" do
     runtime =
       start(~S"""

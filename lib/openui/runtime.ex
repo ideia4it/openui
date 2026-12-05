@@ -26,6 +26,17 @@ defmodule OpenUI.Runtime do
 
   A field option may add `rules: "rules"`, the prop holding its validation
   rules (`"rules"` by default).
+
+  Inside a form, a plan that sends checks every field first. The official
+  React components check only for a primary `Button`, so a secondary one can
+  cancel a form with empty required fields. `skip_validation` names the
+  components, and the values of one of their props, that send without the
+  check; their event carries `submitted: false`:
+
+      OpenUI.Runtime.new(MyApp.Library,
+        forms: %{"Form" => "name"},
+        skip_validation: %{"Button" => [prop: "variant", values: ["secondary"]]}
+      )
   """
 
   alias OpenUI.{ActionPlan, Binding, Element, Error, Event, Library, Program}
@@ -39,6 +50,7 @@ defmodule OpenUI.Runtime do
     pristine: MapSet.new(),
     fields: %{},
     forms: %{},
+    skip_validation: %{},
     finished?: false,
     query_timing: :on_finish,
     tree: nil,
@@ -60,7 +72,7 @@ defmodule OpenUI.Runtime do
   @type t :: %__MODULE__{}
 
   @doc """
-  Starts a runtime. Options: `:fields`, `:forms`, `:state`, the state a
+  Starts a runtime. Options: `:fields`, `:forms`, `:skip_validation`, `:state`, the state a
   host persisted earlier, applied over the program's defaults, and
   `:queries`, when queries run: `:on_finish` (default) once the stream ends,
   or `:on_statement` as soon as the statement holding each one and every
@@ -73,6 +85,7 @@ defmodule OpenUI.Runtime do
       library: Library.resolve(library),
       fields: Map.new(Keyword.get(opts, :fields, %{})),
       forms: Map.new(Keyword.get(opts, :forms, %{})),
+      skip_validation: Map.new(Keyword.get(opts, :skip_validation, %{})),
       store: Map.new(Keyword.get(opts, :state, %{})),
       query_timing: Keyword.get(opts, :queries, :on_finish)
     }
@@ -246,16 +259,18 @@ defmodule OpenUI.Runtime do
   @doc """
   Runs the action plan in a prop of an element. Inside a form, a plan that
   sends something (`@ToAssistant`, a library action or a mutation) runs only
-  when every field of the form passes its rules.
+  when every field of the form passes its rules, unless the element is one the
+  runtime was told to let skip validation.
   """
   @spec trigger(t(), String.t(), String.t()) :: {t(), [effect()]}
   def trigger(%__MODULE__{} = runtime, key, prop) do
     with {:ok, element} <- Map.fetch(runtime.elements, key),
          %ActionPlan{steps: steps} <- element.props[prop] do
       form = form_name(runtime, key)
+      submit? = form != nil and Enum.any?(steps, &sends?/1) and checks_form?(runtime, element)
 
-      case validate_form(runtime, form, steps) do
-        {:ok, runtime} -> run_steps(runtime, steps, form, [])
+      case validate_form(runtime, form, submit?) do
+        {:ok, runtime} -> run_steps(runtime, steps, {form, submit?}, [])
         {:invalid, runtime} -> {runtime, []}
       end
     else
@@ -384,23 +399,26 @@ defmodule OpenUI.Runtime do
     end
   end
 
-  defp validate_form(runtime, nil, _steps), do: {:ok, runtime}
-
-  defp validate_form(runtime, form, steps) do
-    if Enum.any?(steps, &sends?/1) do
-      errors =
-        for {key, element} <- runtime.elements,
-            Map.has_key?(runtime.fields, element.type),
-            form_name(runtime, key) == form,
-            {:error, rule} <- [field_check(runtime, key, element)],
-            into: %{},
-            do: {key, rule}
-
-      runtime = %{runtime | field_errors: errors}
-      if errors == %{}, do: {:ok, runtime}, else: {:invalid, runtime}
-    else
-      {:ok, runtime}
+  defp checks_form?(runtime, element) do
+    case Map.fetch(runtime.skip_validation, element.type) do
+      {:ok, config} -> element.props[config[:prop]] not in Keyword.get(config, :values, [])
+      :error -> true
     end
+  end
+
+  defp validate_form(runtime, _form, false), do: {:ok, runtime}
+
+  defp validate_form(runtime, form, true) do
+    errors =
+      for {key, element} <- runtime.elements,
+          Map.has_key?(runtime.fields, element.type),
+          form_name(runtime, key) == form,
+          {:error, rule} <- [field_check(runtime, key, element)],
+          into: %{},
+          do: {key, rule}
+
+    runtime = %{runtime | field_errors: errors}
+    if errors == %{}, do: {:ok, runtime}, else: {:invalid, runtime}
   end
 
   defp sends?({:to_assistant, _message, _context}), do: true
@@ -445,25 +463,27 @@ defmodule OpenUI.Runtime do
     end
   end
 
-  defp run_steps(runtime, [], _form, effects), do: {runtime, Enum.reverse(effects)}
+  # `origin` is `{form, submitted?}`: the form around the element that ran the
+  # plan, and whether its fields were checked first.
+  defp run_steps(runtime, [], _origin, effects), do: {runtime, Enum.reverse(effects)}
 
   # A mutation run is awaited: the steps after it wait for mutation_result/3.
-  defp run_steps(runtime, [{:run, id, :mutation} | rest], form, effects) do
-    {runtime, mutation_effects} = start_mutation(runtime, id, rest, form)
+  defp run_steps(runtime, [{:run, id, :mutation} | rest], origin, effects) do
+    {runtime, mutation_effects} = start_mutation(runtime, id, rest, origin)
     {runtime, Enum.reverse(effects, mutation_effects)}
   end
 
-  defp run_steps(runtime, [step | rest], form, effects) do
-    {runtime, step_effects} = run_step(runtime, step, form)
-    run_steps(runtime, rest, form, Enum.reverse(step_effects, effects))
+  defp run_steps(runtime, [step | rest], origin, effects) do
+    {runtime, step_effects} = run_step(runtime, step, origin)
+    run_steps(runtime, rest, origin, Enum.reverse(step_effects, effects))
   end
 
-  defp run_step(runtime, {:set, name, value}, _form) do
+  defp run_step(runtime, {:set, name, value}, _origin) do
     value = Evaluator.evaluate(value, context(runtime))
     runtime |> set_state(name, value) |> render() |> refetch_changed_deps()
   end
 
-  defp run_step(runtime, {:reset, targets}, _form) do
+  defp run_step(runtime, {:reset, targets}, _origin) do
     defaults = Map.new(runtime.program.state)
     ctx = %Context{library: runtime.library}
 
@@ -481,31 +501,32 @@ defmodule OpenUI.Runtime do
     runtime |> render() |> refetch_changed_deps()
   end
 
-  defp run_step(runtime, {:to_assistant, message, context}, form) do
+  defp run_step(runtime, {:to_assistant, message, context}, origin) do
     params = if context == nil, do: %{}, else: %{"context" => context}
-    {runtime, [{:emit, event(runtime, "continue_conversation", message, params, form)}]}
+    {runtime, [{:emit, event(runtime, "continue_conversation", message, params, origin)}]}
   end
 
-  defp run_step(runtime, {:open_url, url}, form),
-    do: {runtime, [{:emit, event(runtime, "open_url", "", %{"url" => url}, form)}]}
+  defp run_step(runtime, {:open_url, url}, origin),
+    do: {runtime, [{:emit, event(runtime, "open_url", "", %{"url" => url}, origin)}]}
 
-  defp run_step(runtime, {:custom, name, params}, form),
-    do: {runtime, [{:emit, event(runtime, name, "", params, form)}]}
+  defp run_step(runtime, {:custom, name, params}, origin),
+    do: {runtime, [{:emit, event(runtime, name, "", params, origin)}]}
 
-  defp run_step(runtime, {:run, id, :query}, _form) do
+  defp run_step(runtime, {:run, id, :query}, _origin) do
     case Enum.find(runtime.program.queries, &(&1.id == id)) do
       nil -> {runtime, []}
       query -> fetch(runtime, query)
     end
   end
 
-  defp event(runtime, type, message, params, form) do
+  defp event(runtime, type, message, params, {form, submitted?}) do
     %Event{
       type: type,
       human_friendly_message: message,
       params: params,
       form_name: form,
-      form_state: form_state(runtime, form)
+      form_state: form_state(runtime, form),
+      submitted: submitted?
     }
   end
 
@@ -637,7 +658,7 @@ defmodule OpenUI.Runtime do
   defp refresh_effects(_query_id, _entry), do: []
 
   # While loading, a second run is rejected and the rest of its plan stops.
-  defp start_mutation(runtime, id, rest, form) do
+  defp start_mutation(runtime, id, rest, origin) do
     mutation = Enum.find(runtime.program.mutations, &(&1.id == id))
 
     case {mutation, Map.get(runtime.mutations, id)} do
@@ -660,7 +681,7 @@ defmodule OpenUI.Runtime do
         runtime = %{
           runtime
           | mutations: Map.put(runtime.mutations, id, loading),
-            runs: Map.put(runtime.runs, run_ref, %{id: id, steps: rest, form: form})
+            runs: Map.put(runtime.runs, run_ref, %{id: id, steps: rest, origin: origin})
         }
 
         {render(runtime), [{:run_mutation, run_ref, tool, args}]}
@@ -677,7 +698,7 @@ defmodule OpenUI.Runtime do
     }
 
     runtime = render(%{runtime | mutations: Map.put(runtime.mutations, run.id, success)})
-    run_steps(runtime, run.steps, run.form, [])
+    run_steps(runtime, run.steps, run.origin, [])
   end
 
   defp settle_mutation(runtime, run, {:error, reason}) do

@@ -51,13 +51,15 @@ defmodule OpenUI.LiveView.ComponentsTest do
           use OpenUI.LiveView.Components,
             library: OpenUI.Test.ExampleLibrary,
             fields: %{"DatePicker" => [name: "name", type: "date"]},
-            forms: %{"Wizard" => "title"}
+            forms: %{"Wizard" => "title"},
+            skip_validation: %{"Toggle" => [prop: "variant", values: ["ghost"]]}
         end
         """)
       end
 
     assert Exception.message(error) =~ "fields lists DatePicker, which is not in the catalog"
     assert Exception.message(error) =~ "forms lists Wizard, which is not in the catalog"
+    assert Exception.message(error) =~ "skip_validation lists Toggle, which is not in the catalog"
   end
 
   test "maps catalog components to the host functions" do

@@ -7,7 +7,8 @@ defmodule OpenUI.Test.ExampleUI do
       "Input" => [name: "name", type: "input"],
       "Select" => [name: "name", type: "select"]
     },
-    forms: %{"Form" => "name"}
+    forms: %{"Form" => "name"},
+    skip_validation: %{"Button" => [prop: "variant", values: ["secondary"]]}
 
   def stack(assigns), do: ~H|<div class="stack" data-direction={@direction}>{@children}</div>|
   def card(assigns), do: ~H|<section class="card"><h2>{@title}</h2>{@children}</section>|
