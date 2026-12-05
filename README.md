@@ -19,7 +19,7 @@ It ships no components. Each host draws its own.
 ```elixir
 def deps do
   [
-    {:openui, "~> 0.1"},
+    {:openui, "~> 0.3"},
     # only for the LiveView renderer
     {:phoenix_live_view, "~> 1.1"}
   ]
