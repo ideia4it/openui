@@ -99,6 +99,23 @@ defmodule OpenUI.LiveViewTest do
                     }}
   end
 
+  test "a button the components let skip validation sends an unchecked form as not submitted" do
+    view =
+      mount_program(~S"""
+      root = Stack([Form("contact", [Input("email", "E-mail", null, {required: true}), cancel])])
+      cancel = Button("Cancel", @ToAssistant("Never mind"), "secondary")
+      """)
+
+    view |> element("button[phx-value-key='0.children.0.children.1']") |> render_click()
+
+    assert_receive {:openui, "p",
+                    %OpenUI.Event{
+                      human_friendly_message: "Never mind",
+                      form_name: "contact",
+                      submitted: false
+                    }}
+  end
+
   test "reopening a stored message restores its state and ignores a context that is not JSON" do
     stored =
       OpenUI.Message.build(

@@ -157,6 +157,7 @@ if Code.ensure_loaded?(Phoenix.LiveComponent) do
         Runtime.new(library,
           fields: components.__openui__(:fields),
           forms: components.__openui__(:forms),
+          skip_validation: components.__openui__(:skip_validation),
           state: restored_state(message.context),
           queries: socket.assigns.queries
         )

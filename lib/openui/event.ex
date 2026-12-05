@@ -7,16 +7,29 @@ defmodule OpenUI.Event do
   `form_state` is read when the action runs. Inside a form it holds that
   form's fields, each as `%{"value", "componentType"}`; outside one it holds
   the page's `$variables` and page-level fields.
+
+  `submitted` is true when the form's fields were checked and all passed
+  before the action ran, and false for an action outside a form or from a
+  button that skips validation (`OpenUI.Runtime`), such as a Cancel. It is
+  not part of the wire form.
   """
 
-  defstruct [:type, :form_name, human_friendly_message: "", params: %{}, form_state: %{}]
+  defstruct [
+    :type,
+    :form_name,
+    human_friendly_message: "",
+    params: %{},
+    form_state: %{},
+    submitted: false
+  ]
 
   @type t :: %__MODULE__{
           type: String.t(),
           human_friendly_message: String.t(),
           params: map(),
           form_name: String.t() | nil,
-          form_state: map()
+          form_state: map(),
+          submitted: boolean()
         }
 
   @doc "The wire form of language.md, section 6.3."

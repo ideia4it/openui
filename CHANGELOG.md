@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.0
+
+- `OpenUI.Runtime.new/2` and `OpenUI.LiveView.Components` take `skip_validation`: the components, and the values of one of their props, that send their form without checking its fields, as the official React `Button` does for every variant but primary. A form can have a Cancel that works with required fields left empty. The default is unchanged: every sending action in a form checks it.
+- `OpenUI.Event` has `submitted`, true when the form's fields were checked and passed before the action ran, so a host tells a submit from a Cancel. It is not part of the wire form.
+
 ## 0.2.0
 
 - `OpenUI.Runtime.new/2` takes `queries: :on_statement` to run each query as soon as its statement and every statement it reads are complete, instead of when the stream ends; the LiveView renderer exposes it as the `queries` attribute. The default is unchanged.
